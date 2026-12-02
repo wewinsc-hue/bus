@@ -678,33 +678,51 @@ function App(){
 
   const goMonth=(d)=>{let m=month+d,y=year;if(m<1){m=12;y--;}if(m>12){m=1;y++;}setMonth(m);setYear(y);};
 
-  // 달력을 좌우로 밀어서 이전/다음 달로 이동. 모바일 화면에서는 달력이 한 화면에 다 안 들어와서
-  // 가로 스크롤이 되게 되어있으므로(요일이 넘칠 때 옆으로 밀어서 봄), 아무 때나 밀었다고 바로 달을
-  // 넘기면 그 가로 스크롤과 동작이 부딪힘. 그래서 "이미 가장자리까지 스크롤된 상태에서 한 번 더
-  // 그 방향으로 밀 때만" 달을 넘기도록 함 (가장자리 判定은 스와이프 시작 시점 기준).
-  const calOuterRef=useRef(null);
-  const calTouchRef=useRef(null);
-  const onCalTouchStart=(e)=>{
-    const t=e.touches&&e.touches[0];
-    if(!t) return;
-    const el=calOuterRef.current;
-    calTouchRef.current={x:t.clientX,y:t.clientY,scrollLeft:el?el.scrollLeft:0};
+  // 탭 화면을 좌우로 밀어서 이전/다음 달로 이동 (달력·스위스매출·스위스공제·외부매출·카드지출·지출입장부·노선통계 공통).
+  // 달력·외부매출은 모바일 화면에서 내용이 다 안 들어와 가로 스크롤이 실제로 동작하는 탭이라(옆으로 밀어서
+  // 안 보이는 부분을 봄), 아무 때나 밀었다고 바로 달을 넘기면 그 가로 스크롤과 동작이 부딪힌다. 그래서 이 두
+  // 탭(edgeAware=true)은 "이미 가장자리까지 스크롤된 상태에서 한 번 더 그 방향으로 밀 때만" 달을 넘기도록 함
+  // (가장자리 判定은 스와이프 시작 시점 기준). 나머지 탭은 가로 스크롤이 필요 없는 화면이라 그냥 밀기만 하면
+  // 바로 월이 넘어가게 함(edgeAware=false) — 표의 일부 열 너비 합이 화면보다 1px 안팎 더 넓어지는 등
+  // 스크롤과 무관한 미세한 overflow 때문에 scrollWidth/clientWidth 기준 판정이 어긋날 수 있어, 애초에
+  // 가장자리 판정 자체를 쓰지 않는 쪽이 안전하다.
+  const makeSwipeNav=(edgeAware)=>{
+    const ref=useRef(null);
+    const touchRef=useRef(null);
+    const onTouchStart=(e)=>{
+      const t=e.touches&&e.touches[0];
+      if(!t) return;
+      const el=ref.current;
+      touchRef.current={x:t.clientX,y:t.clientY,scrollLeft:el?el.scrollLeft:0};
+    };
+    const onTouchEnd=(e)=>{
+      const st=touchRef.current;
+      touchRef.current=null;
+      if(!st) return;
+      const t=e.changedTouches&&e.changedTouches[0];
+      if(!t) return;
+      const dx=t.clientX-st.x,dy=t.clientY-st.y;
+      if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy)*1.5) return; // 가로로 충분히, 세로보다 뚜렷하게 민 경우만
+      if(!edgeAware){
+        if(dx<0) goMonth(1); else goMonth(-1);
+        return;
+      }
+      const el=ref.current;
+      const maxScroll=el?Math.max(0,el.scrollWidth-el.clientWidth):0;
+      const atLeftEdge=st.scrollLeft<=2;
+      const atRightEdge=st.scrollLeft>=maxScroll-2;
+      if(dx<0&&atRightEdge) goMonth(1);
+      else if(dx>0&&atLeftEdge) goMonth(-1);
+    };
+    return {ref,onTouchStart,onTouchEnd};
   };
-  const onCalTouchEnd=(e)=>{
-    const st=calTouchRef.current;
-    calTouchRef.current=null;
-    if(!st) return;
-    const t=e.changedTouches&&e.changedTouches[0];
-    if(!t) return;
-    const dx=t.clientX-st.x,dy=t.clientY-st.y;
-    if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy)*1.5) return; // 가로로 충분히, 세로보다 뚜렷하게 민 경우만
-    const el=calOuterRef.current;
-    const maxScroll=el?Math.max(0,el.scrollWidth-el.clientWidth):0;
-    const atLeftEdge=st.scrollLeft<=2;
-    const atRightEdge=st.scrollLeft>=maxScroll-2;
-    if(dx<0&&atRightEdge) goMonth(1);
-    else if(dx>0&&atLeftEdge) goMonth(-1);
-  };
+  const swipeCalendar=makeSwipeNav(true);
+  const swipeSwissRevenue=makeSwipeNav(false);
+  const swipeSwissDeduction=makeSwipeNav(false);
+  const swipeCharter=makeSwipeNav(true);
+  const swipeCardExpense=makeSwipeNav(false);
+  const swipeLedger=makeSwipeNav(false);
+  const swipeStats=makeSwipeNav(false);
 
   // 달력 모달
   const openDay=(d)=>{
@@ -1238,7 +1256,7 @@ function App(){
 
       {/* 달력 */}
       {tab==="calendar"&&(<>
-        <div className="cal-outer" ref={calOuterRef} onTouchStart={onCalTouchStart} onTouchEnd={onCalTouchEnd}>
+        <div className="cal-outer" ref={swipeCalendar.ref} onTouchStart={swipeCalendar.onTouchStart} onTouchEnd={swipeCalendar.onTouchEnd}>
           <div className="cal-wkrow" style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",minWidth:490,marginBottom:5}}>
             {WEEKDAYS.map((w,i)=><div key={w} style={{textAlign:"center",fontSize:12,fontWeight:600,padding:"4px 0",color:i===0?"#e07a7a":i===6?"#7aa3e0":"#9aa3b5"}}>{w}</div>)}
           </div>
@@ -1287,7 +1305,7 @@ function App(){
         const routeTableTotal=swissRevTotal+promotedExtraTotal+customSwissTotal;
         const waedaeTotal=(store.waedae.amPrice||0)*(stats.byP["외대"]?.am||0)+(store.waedae.pmPrice||0)*(stats.byP["외대"]?.pm||0);
         return (
-        <div style={S.panel}>
+        <div style={S.panel} ref={swipeSwissRevenue.ref} onTouchStart={swipeSwissRevenue.onTouchStart} onTouchEnd={swipeSwissRevenue.onTouchEnd}>
           <div style={S.hint}>노선별 단가를 입력하면 횟수×단가가 자동 합산됩니다. 오른쪽 ✕로 삭제하거나, 하단에서 노선을 추가할 수 있습니다. 편입된 노선명을 클릭하면 아래 추가노선 목록으로 되돌릴 수 있습니다.</div>
           <table className="T rt">
             <thead><tr><th>노선</th><th className="cCnt" style={{width:70,textAlign:"center"}}>횟수</th><th className="cPrice" style={{width:130}}>스위스 매출 단가</th><th className="cTotal" style={{width:110,textAlign:"right"}}>합계</th><th className="cX" style={{width:28}}></th></tr></thead>
@@ -1416,7 +1434,7 @@ function App(){
 
       {/* 스위스 공제 */}
       {tab==="swissDeduction"&&(
-        <div style={S.panel}>
+        <div style={S.panel} ref={swipeSwissDeduction.ref} onTouchStart={swipeSwissDeduction.onTouchStart} onTouchEnd={swipeSwissDeduction.onTouchEnd}>
           <div style={S.hint}>주유비(실결제)는 달력 날짜별 입력 금액이 자동 합산되며, 실수로 지워지지 않도록 삭제할 수 없습니다. 아래 "정산반영" 칸에는 매달 투어비즈 정산서에 나온 주유비 공제금액을 직접 입력해주세요 — 실결제와 금액이 달라도 정상이며(유가보조금 반영 시점 차이), 공제 합계는 이 정산반영 금액 기준으로 계산됩니다. 나머지 항목은 직접 수정 가능합니다. 왼쪽 손잡이(⠿)를 누른 채 위아래로 끌면 순서를 바꿀 수 있고, 오른쪽 ✕로 삭제하거나 하단에서 항목을 추가할 수 있습니다.</div>
           <table className="T">
             <thead><tr><th style={{width:36}}></th><th>항목</th><th style={{width:175}}>금액 (원)</th><th style={{width:24}}></th></tr></thead>
@@ -1497,7 +1515,7 @@ function App(){
       {/* 외부 매출 */}
       {tab==="charter"&&(
         <div style={S.panel}>
-          <div style={{overflowX:"auto",WebkitOverflowScrolling:"touch"}}>
+          <div style={{overflowX:"auto",WebkitOverflowScrolling:"touch"}} ref={swipeCharter.ref} onTouchStart={swipeCharter.onTouchStart} onTouchEnd={swipeCharter.onTouchEnd}>
           <table className="T" style={{minWidth:480}}>
             <thead><tr><th style={{whiteSpace:"nowrap",width:78}}>날짜</th><th style={{whiteSpace:"nowrap",width:70}}>내용</th><th style={{whiteSpace:"nowrap",width:74}}>금액</th><th style={{whiteSpace:"nowrap",width:60}}>메모</th><th style={{whiteSpace:"nowrap",width:44}}>입금</th><th style={{width:24}}></th></tr></thead>
             <tbody>
@@ -1532,7 +1550,7 @@ function App(){
 
       {/* 카드 지출 */}
       {tab==="cardExpense"&&(
-        <div style={S.panel}>
+        <div style={S.panel} ref={swipeCardExpense.ref} onTouchStart={swipeCardExpense.onTouchStart} onTouchEnd={swipeCardExpense.onTouchEnd}>
           <div style={S.hint}>카드마다 설정한 결제일 기준, 실제 이용기간(사용일) 내역이 자동 집계됩니다. 왼쪽 손잡이(⠿)를 누른 채 위아래로 끌면 카드 순서를 바꿀 수 있습니다.</div>
           {cardDisplayOrder.filter((cardName)=>cardName).map((cardName)=>{
             const card=(store.cards||[]).find((c)=>c.name===cardName);
@@ -1691,7 +1709,7 @@ function App(){
 
       {/* 지출입 장부 */}
       {tab==="ledger"&&(
-        <div style={S.panel}>
+        <div style={S.panel} ref={swipeLedger.ref} onTouchStart={swipeLedger.onTouchStart} onTouchEnd={swipeLedger.onTouchEnd}>
           <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:10,padding:"8px 0",borderBottom:"1px solid #d0d8e8"}}>
             {activeAccounts.map((k)=>(
               <div key={k} style={{display:"flex",alignItems:"center",gap:6}}>
@@ -1893,7 +1911,7 @@ function App(){
 
       {/* 노선 통계 */}
       {tab==="stats"&&(
-        <div style={S.panel}>
+        <div style={S.panel} ref={swipeStats.ref} onTouchStart={swipeStats.onTouchStart} onTouchEnd={swipeStats.onTouchEnd}>
           <div style={{display:"flex",gap:10,marginBottom:16}}>
             <div style={S.statCard}><div style={S.sLbl2}>운행 기록일</div><div style={S.sVal}>{stats.workedDays}일</div></div>
             <div style={S.statCard}><div style={S.sLbl2}>노선 종류</div><div style={S.sVal}>{stats.counts.length}개</div></div>
