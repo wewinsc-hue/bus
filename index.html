@@ -345,6 +345,7 @@ const hideDateOf=(store,r)=>(effOf(store).hide||{})[r]||LEGACY_HIDE_DATE;
 const customItems=(store)=>[...(store?.customPriceRoutes||[]),...(store?.customSwissRoutes||[])];
 // 이 날짜에 이 노선이 "삭제된 상태"인지
 function isRouteGone(store,r,date){
+  if(r==="외대") return false; // 외대는 오전/오후 단가로 따로 관리하는 상시 노선이라 삭제일을 적용하지 않음
   const items=customItems(store).filter((x)=>x.name===r);
   if(items.some((x)=>!x.endDate||date<=x.endDate)) return false;
   if(isHiddenRoute(store,r)) return date>hideDateOf(store,r);
@@ -1030,7 +1031,7 @@ function App(){
   // 삭제한 노선 목록 (스위스매출·노선단가 탭 공통)
   const deletedRoutesBox=()=>{
     const perma=store.permaDeletedRoutes||[];
-    const rows=[...new Set(store.hiddenSwissRoutes||[])].map((r)=>({key:"r:"+r,name:r,date:hideDateOf(store,r),dated:!!(effOf(store).hide||{})[r],perma:perma.includes(r),
+    const rows=[...new Set(store.hiddenSwissRoutes||[])].filter((r)=>!(r==="외대"&&perma.includes(r))).map((r)=>({key:"r:"+r,name:r,date:hideDateOf(store,r),dated:!!(effOf(store).hide||{})[r],perma:perma.includes(r),
         setDate:(d)=>setHideDate(r,d),restore:()=>restoreRoute(r)}))
       .concat(["customPriceRoutes","customSwissRoutes"].flatMap((list)=>(store[list]||[]).filter((x)=>x.endDate).map((x)=>({key:x.id,name:x.name,date:x.endDate,dated:true,custom:true,
         setDate:(d)=>updCustom(list,x.id,{endDate:d}),restore:()=>restoreCustom(list,x.id)}))));
@@ -1560,7 +1561,7 @@ function App(){
           <table className="T rt">
             <thead><tr><th>노선</th><th className="cCnt" style={{width:70,textAlign:"center"}}>횟수</th><th className="cPrice" style={{width:130}}>스위스 매출 단가</th><th className="cTotal" style={{width:110,textAlign:"right"}}>합계</th><th className="cX" style={{width:28}}></th></tr></thead>
             <tbody>
-              {[...new Set(PRICED_ROUTES.concat(store.promotedRoutes||[]))].filter(r=>!isHiddenRoute(store,r)||routeRuns(store,stats.runs,r).length>0).map((r)=>{
+              {[...new Set(PRICED_ROUTES.concat(store.promotedRoutes||[]))].filter(r=>!isHiddenRoute(store,r)||(r==="외대"?sumRuns(getPC(store,"r:"+r),routeRuns(store,stats.runs,r))>0:routeRuns(store,stats.runs,r).length>0)).map((r)=>{
                 const runs=routeRuns(store,stats.runs,r),cnt=runs.length,t="r:"+r,gone=isHiddenRoute(store,r);
                 const isPromoted=(store.promotedRoutes||[]).includes(r);
                 return (
