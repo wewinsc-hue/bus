@@ -630,6 +630,8 @@ function App(){
     setDragTabOrderKeys(null);
   };
   const renameTab=(id,label)=>upd((p)=>({...p,tabLabels:{...(p.tabLabels||{}),[id]:label}}));
+  const [catEditId,setCatEditId]=useState(null); // 카테고리를 고치는 중인 지출입장부 행 id
+  const [catEditText,setCatEditText]=useState("");
   const [newEnt,setNewEnt]=useState(()=>({date:ymd(today.getFullYear(),today.getMonth()+1,today.getDate()),type:"expense",desc:"",amount:"",payMethod:"현금",category:"",account:"국민",toAccount:"농협"}));
   const [catDropdownOpen,setCatDropdownOpen]=useState(false);
   const [catQuickAdd,setCatQuickAdd]=useState("");
@@ -1406,6 +1408,54 @@ function App(){
   };
   const delEntry=(id)=>upd((p)=>({...p,ledger:p.ledger.filter((e)=>e.id!==id)}));
   const updEntryDesc=(id,val)=>upd((p)=>({...p,ledger:p.ledger.map((e)=>e.id===id?{...e,desc:val}:e)}));
+  // 지출입장부 행의 카테고리만 변경 (다른 값은 건드리지 않음)
+  // "계좌이체"는 월 수입·지출 합계에서 제외하는 표시로 쓰이므로, 이 이름이 붙은 행은 바꾸지 않고 새로 지정하지도 않음
+  const TRANSFER_CAT="계좌이체";
+  const updEntryCategory=(id,cat)=>{
+    const v=(cat||"").trim();
+    if(v===TRANSFER_CAT) return;
+    upd((p)=>{
+      const cats=p.expenseCategories||DEFAULT_EXP_CATEGORIES;
+      return {...p,
+        ledger:p.ledger.map((e)=>e.id===id&&e.type!=="carryover"&&e.category!==TRANSFER_CAT?{...e,category:v}:e),
+        ...(v&&!cats.includes(v)?{expenseCategories:[...cats,v]}:{})};
+    });
+  };
+  const closeCatEdit=()=>{setCatEditId(null);setCatEditText("");};
+  const pickEntryCategory=(r,cat)=>{if((r.category||"")!==cat) updEntryCategory(r.id,cat);closeCatEdit();};
+  const commitCatEditText=(r)=>{const v=catEditText.trim();if(!v||v===TRANSFER_CAT) return;pickEntryCategory(r,v);};
+  const catChip=(r)=>{
+    const chip={display:"inline-block",background:catColor(r.category)+"22",color:catColor(r.category),borderRadius:4,padding:"1px 5px",fontSize:9.5,fontWeight:700,marginRight:4};
+    // 외부매출 자동 행과 계좌이체 행은 표시만
+    if((r.source&&r.source!=="manual")||r.category===TRANSFER_CAT) return r.category?<span style={chip}>{r.category}</span>:null;
+    const open=catEditId===r.id;
+    const item={padding:"6px 4px",fontSize:12.5,cursor:"pointer",color:"#1a2535"};
+    return (
+      <span style={{position:"relative",display:"inline-block"}}>
+        <button type="button" data-cat-chip={r.id} title="누르면 카테고리를 바꿀 수 있습니다"
+          style={{...chip,cursor:"pointer",fontFamily:"inherit",padding:"2px 6px",border:"1px solid transparent",...(r.category?{}:{background:"transparent",color:"#7a8295",border:"1px dashed #b8c4d8",fontWeight:500})}}
+          onClick={()=>{setCatEditText("");setCatEditId(open?null:r.id);}}>{r.category||"+ 항목"}</button>
+        {open&&(
+          <>
+            <div onClick={closeCatEdit} style={{position:"fixed",inset:0,zIndex:29}}/>
+            <div data-cat-menu={r.id} style={{position:"absolute",top:"100%",left:0,marginTop:4,zIndex:30,background:"#fff",border:"1px solid #c8d0e0",borderRadius:8,padding:8,width:210,boxShadow:"0 4px 14px rgba(0,0,0,.15)"}}>
+              <div style={{maxHeight:220,overflowY:"auto"}}>
+                {r.category&&<div onClick={()=>pickEntryCategory(r,"")} style={{...item,color:"#9aa3b5",borderBottom:"1px solid #eee",marginBottom:4}}>항목 없음(해제)</div>}
+                {(store.expenseCategories||DEFAULT_EXP_CATEGORIES).filter((c)=>c!==TRANSFER_CAT).map((c)=>(
+                  <div key={c} onClick={()=>pickEntryCategory(r,c)} style={{...item,fontWeight:r.category===c?700:400}}><span style={{color:catColor(c)}}>●</span> {c}{r.category===c?" ✓":""}</div>
+                ))}
+              </div>
+              <div style={{display:"flex",gap:4,marginTop:6,borderTop:"1px solid #eee",paddingTop:6}}>
+                <input style={{...S.ti,flex:1,minWidth:0,fontSize:12}} type="text" lang="ko" placeholder="직접 입력" value={catEditText} onChange={(e)=>setCatEditText(e.target.value)} onKeyDown={(e)=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing) commitCatEditText(r);}}/>
+                <button type="button" style={{...S.addBtn,flexShrink:0}} onClick={()=>commitCatEditText(r)}>적용</button>
+              </div>
+              {catEditText.trim()===TRANSFER_CAT&&<div style={{fontSize:11,color:"#c0392b",marginTop:5}}>"계좌이체"는 월 합계가 달라져 여기서 지정할 수 없습니다.</div>}
+            </div>
+          </>
+        )}
+      </span>
+    );
+  };
   const addExpCategory=()=>{
     const v=newCatName.trim();
     if(!v||(store.expenseCategories||DEFAULT_EXP_CATEGORIES).includes(v)) return;
@@ -1987,7 +2037,7 @@ function App(){
                 <tr key={r.id} className={r.source==="auto"?"ra":r.source==="charter"?"rc":""}>
                   <td>{r.date.slice(5)}</td>
                   <td style={{fontSize:11.5,color:r.source==="fuel"?"#e0524f":"inherit"}}>
-                    {r.category&&<span style={{display:"inline-block",background:catColor(r.category)+"22",color:catColor(r.category),borderRadius:4,padding:"1px 5px",fontSize:9.5,fontWeight:700,marginRight:4}}>{r.category}</span>}
+                    {catChip(r)}
                     {(!r.source||r.source==="manual")
                       ?<input type="text" value={r.desc} lang="ko" onChange={(e)=>updEntryDesc(r.id,e.target.value)} style={{background:"transparent",border:"none",color:"inherit",fontSize:11.5,width:"100%",outline:"none",padding:0}}/>
                       :r.desc}
