@@ -154,7 +154,13 @@ const DEFAULT_CARDS = [
   {id:"c_ss",name:"삼성",payDay:25,startDay:13,endDay:12},
   {id:"c_lt",name:"롯데",payDay:25,startDay:12,endDay:13},
 ];
+// 2026년까지 쓰던 항목 목록(expenseCategories). 선택 목록에는 더 이상 쓰지 않고, 옛 내역의 색 표시용으로만 보관
 const DEFAULT_EXP_CATEGORIES = ["산악회 관련 지출","차량 수리비","식대","집 생활비","잡비"];
+// 2027년부터 쓰는 항목 목록: 지출(expCats)과 수입(incCats)을 따로 관리
+const DEFAULT_EXP_CATS = ["식비","생활비(집)","차량운영(주유·통행료)","차량정비","대출상환","카드대금","보험·세금·수수료","통신·구독","의료","여가·경조사","산악회·영업비","기타"];
+const DEFAULT_INC_CATS = ["스위스급여","운행수입","차입금","기타수입"];
+const catKeyOf=(type)=>type==="income"?"incCats":"expCats";
+const catsOf=(store,type)=>store?.[catKeyOf(type)]||(type==="income"?DEFAULT_INC_CATS:DEFAULT_EXP_CATS);
 
 
 const TABS = [
@@ -546,7 +552,7 @@ function normalStore(s){
   const promotedRoutes=[...new Set((s.promotedRoutes||[]).filter((r)=>!PRICED_ROUTES.includes(r)))];
   const seedDone=!!s._seedRecurring2026;
   const charters=seedDone?(s.charters||[]):seedRecurringCharters(s.charters||[]);
-  return {days,prices:{...DEFAULT_PRICES,...(s.prices||{})},deductions:{...DEFAULT_DEDUCTIONS,...(s.deductions||{})},waedae:{...DEFAULT_WAEDAE,...(s.waedae||{})},swissRevenue:{...makeSwissRev(),...(s.swissRevenue||{})},customSwissRoutes:s.customSwissRoutes||[],hiddenSwissRoutes:s.hiddenSwissRoutes||[],routeColors:s.routeColors||{},customSwissDedItems:s.customSwissDedItems||[],hiddenSwissDedKeys:s.hiddenSwissDedKeys||[],swissDedOrder:s.swissDedOrder||[],customPriceRoutes:s.customPriceRoutes||[],promotedRoutes,permaDeletedRoutes:s.permaDeletedRoutes||[],tabOrder:s.tabOrder||[],tabLabels:s.tabLabels||{},charters,swissDeductions:s.swissDeductions||{},ledger:s.ledger||[],loans:s.loans||SEED_LOANS,expenseCategories:s.expenseCategories||[...DEFAULT_EXP_CATEGORIES],catExpenses:s.catExpenses||[],cardOrder:s.cardOrder||[],cards:s.cards||DEFAULT_CARDS.map((c)=>({...c})),oilChange:{...DEFAULT_OIL_CHANGE,...(s.oilChange||{})},descPresets:s.descPresets||[],waedaeLabel:s.waedaeLabel||"외대",accounts:s.accounts&&s.accounts.length?s.accounts:["국민","농협"],hiddenAccounts:s.hiddenAccounts||[],accountLabels:s.accountLabels||{},_seedRecurring2026:true};
+  return {days,prices:{...DEFAULT_PRICES,...(s.prices||{})},deductions:{...DEFAULT_DEDUCTIONS,...(s.deductions||{})},waedae:{...DEFAULT_WAEDAE,...(s.waedae||{})},swissRevenue:{...makeSwissRev(),...(s.swissRevenue||{})},customSwissRoutes:s.customSwissRoutes||[],hiddenSwissRoutes:s.hiddenSwissRoutes||[],routeColors:s.routeColors||{},customSwissDedItems:s.customSwissDedItems||[],hiddenSwissDedKeys:s.hiddenSwissDedKeys||[],swissDedOrder:s.swissDedOrder||[],customPriceRoutes:s.customPriceRoutes||[],promotedRoutes,permaDeletedRoutes:s.permaDeletedRoutes||[],tabOrder:s.tabOrder||[],tabLabels:s.tabLabels||{},charters,swissDeductions:s.swissDeductions||{},ledger:s.ledger||[],loans:s.loans||SEED_LOANS,expenseCategories:s.expenseCategories||[...DEFAULT_EXP_CATEGORIES],expCats:s.expCats||[...DEFAULT_EXP_CATS],incCats:s.incCats||[...DEFAULT_INC_CATS],catExpenses:s.catExpenses||[],cardOrder:s.cardOrder||[],cards:s.cards||DEFAULT_CARDS.map((c)=>({...c})),oilChange:{...DEFAULT_OIL_CHANGE,...(s.oilChange||{})},descPresets:s.descPresets||[],waedaeLabel:s.waedaeLabel||"외대",accounts:s.accounts&&s.accounts.length?s.accounts:["국민","농협"],hiddenAccounts:s.hiddenAccounts||[],accountLabels:s.accountLabels||{},_seedRecurring2026:true};
 }
 
 function App(){
@@ -628,6 +634,7 @@ function App(){
   const renameTab=(id,label)=>upd((p)=>({...p,tabLabels:{...(p.tabLabels||{}),[id]:label}}));
   const [catEditId,setCatEditId]=useState(null); // 카테고리를 고치는 중인 지출입장부 행 id
   const [catEditText,setCatEditText]=useState("");
+  const [newCatType,setNewCatType]=useState("expense"); // 카테고리 관리에서 추가할 구분
   const [newEnt,setNewEnt]=useState(()=>({date:ymd(today.getFullYear(),today.getMonth()+1,today.getDate()),type:"expense",desc:"",amount:"",payMethod:"현금",category:"",account:"국민",toAccount:"농협"}));
   const [catDropdownOpen,setCatDropdownOpen]=useState(false);
   const [catQuickAdd,setCatQuickAdd]=useState("");
@@ -1042,8 +1049,9 @@ function App(){
   };
   // 삭제한 노선 목록 (스위스매출·노선단가 탭 공통)
   const deletedRoutesBox=()=>{
+    // 영구삭제한 노선은 목록에 표시하지 않음 (과거 운행·매출 계산용 기록은 store에 그대로 둠)
     const perma=store.permaDeletedRoutes||[];
-    const rows=[...new Set(store.hiddenSwissRoutes||[])].filter((r)=>!(r==="외대"&&perma.includes(r))).map((r)=>({key:"r:"+r,name:r,date:hideDateOf(store,r),dated:!!(effOf(store).hide||{})[r],perma:perma.includes(r),
+    const rows=[...new Set(store.hiddenSwissRoutes||[])].filter((r)=>!perma.includes(r)).map((r)=>({key:"r:"+r,name:r,date:hideDateOf(store,r),dated:!!(effOf(store).hide||{})[r],perma:perma.includes(r),
         setDate:(d)=>setHideDate(r,d),restore:()=>restoreRoute(r)}))
       .concat(["customPriceRoutes","customSwissRoutes"].flatMap((list)=>(store[list]||[]).filter((x)=>x.endDate).map((x)=>({key:x.id,name:x.name,date:x.endDate,dated:true,custom:true,
         setDate:(d)=>updCustom(list,x.id,{endDate:d}),restore:()=>restoreCustom(list,x.id)}))));
@@ -1402,7 +1410,7 @@ function App(){
         {id:uid(),date:newEnt.date,type:"income",desc:newEnt.desc||`${dispAccount(from)}에서 계좌이체`,amount:amt,payMethod:"현금",category:"계좌이체",account:to}
       ]}));
     }else{
-      upd((p)=>({...p,ledger:[...p.ledger,{id:uid(),date:newEnt.date,type:newEnt.type,desc:newEnt.desc,amount:amt,payMethod:newEnt.type==="income"?"현금":newEnt.payMethod,category:newEnt.type==="expense"?(newEnt.category||"").trim():"",account:plainAccountVal}]}));
+      upd((p)=>({...p,ledger:[...p.ledger,{id:uid(),date:newEnt.date,type:newEnt.type,desc:newEnt.desc,amount:amt,payMethod:newEnt.type==="income"?"현금":newEnt.payMethod,category:(newEnt.category||"").trim(),account:plainAccountVal}]}));
     }
     setNewEnt({...newEnt,desc:"",amount:"",category:""});
   };
@@ -1421,18 +1429,18 @@ function App(){
   // 지출입장부 행의 카테고리만 변경 (다른 값은 건드리지 않음)
   // "계좌이체"는 월 수입·지출 합계에서 제외하는 표시로 쓰이므로, 이 이름이 붙은 행은 바꾸지 않고 새로 지정하지도 않음
   const TRANSFER_CAT="계좌이체";
-  const updEntryCategory=(id,cat)=>{
+  const updEntryCategory=(id,cat,type)=>{
     const v=(cat||"").trim();
     if(v===TRANSFER_CAT) return;
     upd((p)=>{
-      const cats=p.expenseCategories||DEFAULT_EXP_CATEGORIES;
+      const key=catKeyOf(type),cats=catsOf(p,type);
       return {...p,
         ledger:p.ledger.map((e)=>e.id===id&&e.type!=="carryover"&&e.category!==TRANSFER_CAT?{...e,category:v}:e),
-        ...(v&&!cats.includes(v)?{expenseCategories:[...cats,v]}:{})};
+        ...(v&&!cats.includes(v)?{[key]:[...cats,v]}:{})};
     });
   };
   const closeCatEdit=()=>{setCatEditId(null);setCatEditText("");};
-  const pickEntryCategory=(r,cat)=>{if((r.category||"")!==cat) updEntryCategory(r.id,cat);closeCatEdit();};
+  const pickEntryCategory=(r,cat)=>{if((r.category||"")!==cat) updEntryCategory(r.id,cat,r.type);closeCatEdit();};
   const commitCatEditText=(r)=>{const v=catEditText.trim();if(!v||v===TRANSFER_CAT) return;pickEntryCategory(r,v);};
   const catChip=(r)=>{
     const chip={display:"inline-block",background:catColor(r.category)+"22",color:catColor(r.category),borderRadius:4,padding:"1px 5px",fontSize:9.5,fontWeight:700,marginRight:4};
@@ -1451,7 +1459,7 @@ function App(){
             <div data-cat-menu={r.id} style={{position:"absolute",top:"100%",left:0,marginTop:4,zIndex:30,background:"#fff",border:"1px solid #c8d0e0",borderRadius:8,padding:8,width:210,boxShadow:"0 4px 14px rgba(0,0,0,.15)"}}>
               <div style={{maxHeight:220,overflowY:"auto"}}>
                 {r.category&&<div onClick={()=>pickEntryCategory(r,"")} style={{...item,color:"#9aa3b5",borderBottom:"1px solid #eee",marginBottom:4}}>항목 없음(해제)</div>}
-                {(store.expenseCategories||DEFAULT_EXP_CATEGORIES).filter((c)=>c!==TRANSFER_CAT).map((c)=>(
+                {catsOf(store,r.type).filter((c)=>c!==TRANSFER_CAT).map((c)=>(
                   <div key={c} onClick={()=>pickEntryCategory(r,c)} style={{...item,fontWeight:r.category===c?700:400}}><span style={{color:catColor(c)}}>●</span> {c}{r.category===c?" ✓":""}</div>
                 ))}
               </div>
@@ -1468,16 +1476,18 @@ function App(){
   };
   const addExpCategory=()=>{
     const v=newCatName.trim();
-    if(!v||(store.expenseCategories||DEFAULT_EXP_CATEGORIES).includes(v)) return;
-    upd((p)=>({...p,expenseCategories:[...(p.expenseCategories||DEFAULT_EXP_CATEGORIES),v]}));
+    if(!v||v===TRANSFER_CAT||catsOf(store,newCatType).includes(v)) return;
+    upd((p)=>({...p,[catKeyOf(newCatType)]:[...catsOf(p,newCatType),v]}));
     setNewCatName("");
   };
-  const delExpCategory=(name)=>upd((p)=>({...p,expenseCategories:(p.expenseCategories||DEFAULT_EXP_CATEGORIES).filter((x)=>x!==name)}));
+  // 목록에서만 빠짐. 이미 입력한 내역의 항목 이름은 그대로 남음
+  const delCategory=(name,type)=>upd((p)=>({...p,[catKeyOf(type)]:catsOf(p,type).filter((x)=>x!==name)}));
   const addQuickCat=()=>{
     const v=catQuickAdd.trim();
-    if(!v) return;
-    if(!(store.expenseCategories||DEFAULT_EXP_CATEGORIES).includes(v)){
-      upd((p)=>({...p,expenseCategories:[...(p.expenseCategories||DEFAULT_EXP_CATEGORIES),v]}));
+    if(!v||v===TRANSFER_CAT) return;
+    const type=newEnt.type;
+    if(!catsOf(store,type).includes(v)){
+      upd((p)=>({...p,[catKeyOf(type)]:[...catsOf(p,type),v]}));
     }
     setNewEnt((prev)=>({...prev,category:v}));
     setCatQuickAdd("");
@@ -1495,9 +1505,8 @@ function App(){
     setDescDropdownOpen(false);
   };
   const catColor=(name)=>{
-    const list=store?.expenseCategories||DEFAULT_EXP_CATEGORIES;
-    const idx=list.indexOf(name);
-    return idx>=0?COLOR_PALETTE[idx%COLOR_PALETTE.length]:"#7f8c8d";
+    const list=[catsOf(store,"expense"),catsOf(store,"income"),store?.expenseCategories||DEFAULT_EXP_CATEGORIES].find((l)=>l.includes(name));
+    return list?COLOR_PALETTE[list.indexOf(name)%COLOR_PALETTE.length]:"#7f8c8d";
   };
 
   // 대출
@@ -1962,21 +1971,27 @@ function App(){
 
           <details style={{marginTop:6}}>
             <summary style={{cursor:"pointer",padding:"10px 14px",background:"#dde3ef",borderRadius:8,fontSize:13,fontWeight:600,color:"#1a2535",listStyle:"none",display:"flex",justifyContent:"space-between"}}>
-              <span>▶ 카테고리 관리 ({(store.expenseCategories||DEFAULT_EXP_CATEGORIES).length}개)</span>
+              <span>▶ 카테고리 관리 (지출 {catsOf(store,"expense").length}개 · 수입 {catsOf(store,"income").length}개)</span>
               <span style={{fontSize:11,color:"#6b7585"}}>클릭하여 펼치기</span>
             </summary>
-            <div style={{fontSize:11.5,color:"#6b7585",margin:"8px 0"}}>여기서 만든 카테고리는 지출입장부 입력창에서 목록으로 뜹니다. (목록에 없어도 직접 타이핑해서 새 카테고리를 바로 만들 수 있습니다)</div>
-            <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
-              {(store.expenseCategories||DEFAULT_EXP_CATEGORIES).map((c)=>(
+            <div style={{fontSize:11.5,color:"#6b7585",margin:"8px 0"}}>지출입장부에서 고를 수 있는 항목입니다. 여기서 지워도 이미 입력한 내역의 항목 이름은 그대로 남습니다.</div>
+            {[["expense","지출"],["income","수입"]].map(([type,label])=>(
+              <div key={type} data-cat-group={type} style={{marginBottom:10}}>
+              <div style={{fontSize:12,fontWeight:700,color:"#1a2535",marginBottom:5}}>{label}</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+              {catsOf(store,type).map((c)=>(
                 <div key={c} style={{display:"flex",alignItems:"center",gap:4,border:"1px solid #c8d0e0",borderRadius:6,padding:"5px 9px",fontSize:12,background:"#fff"}}>
                   <span style={{width:9,height:9,borderRadius:3,background:catColor(c),display:"inline-block"}}/>
                   {c}
-                  <button style={{...S.rBtn,fontSize:11,marginLeft:2}} onClick={()=>delExpCategory(c)}>✕</button>
+                  <button style={{...S.rBtn,fontSize:11,marginLeft:2}} onClick={()=>delCategory(c,type)}>✕</button>
                 </div>
               ))}
             </div>
+              </div>
+            ))}
             <div style={{display:"flex",gap:8,marginTop:10}}>
-              <input style={{...S.ti,flex:1}} type="text" lang="ko" placeholder="새 카테고리명" value={newCatName} onChange={(e)=>setNewCatName(e.target.value)}/>
+              <select style={{...S.ef,flexShrink:0}} value={newCatType} onChange={(e)=>setNewCatType(e.target.value)}><option value="expense">지출</option><option value="income">수입</option></select>
+              <input style={{...S.ti,flex:1,minWidth:0}} type="text" lang="ko" placeholder="새 카테고리명" value={newCatName} onChange={(e)=>setNewCatName(e.target.value)}/>
               <button style={S.addBtn} onClick={addExpCategory}>추가</button>
             </div>
           </details>
@@ -2085,7 +2100,7 @@ function App(){
           {/* 새 항목 입력 */}
           <div style={S.entryForm}>
             <input style={{...S.ef,flexShrink:0}} type="date" value={newEnt.date} onChange={(e)=>setNewEnt({...newEnt,date:e.target.value})}/>
-            <select style={{...S.ef,flexShrink:0}} value={newEnt.type} onChange={(e)=>setNewEnt({...newEnt,type:e.target.value})}>
+            <select style={{...S.ef,flexShrink:0}} value={newEnt.type} onChange={(e)=>{setNewEnt({...newEnt,type:e.target.value,category:""});setCatDropdownOpen(false);}}>
               <option value="income">수입</option>
               <option value="expense">지출</option>
               <option value="transfer">계좌이체</option>
@@ -2111,7 +2126,7 @@ function App(){
                 {activeAccounts.map((id)=><option key={id} value={id}>{dispAccount(id)}</option>)}
               </select>
             ))}
-            {newEnt.type==="expense"&&(
+            {newEnt.type!=="transfer"&&(
               <div style={{position:"relative",flexShrink:0}}>
                 <button type="button" style={{...S.ef,width:150,textAlign:"left",cursor:"pointer",color:newEnt.category?"inherit":"#9aa3b5"}} onClick={()=>setCatDropdownOpen((v)=>!v)}>
                   {newEnt.category||"카테고리(선택,직접입력)"}
@@ -2121,11 +2136,11 @@ function App(){
                     {newEnt.category&&(
                       <div onClick={()=>{setNewEnt({...newEnt,category:""});setCatDropdownOpen(false);}} style={{padding:"5px 4px",fontSize:11.5,color:"#9aa3b5",cursor:"pointer",borderBottom:"1px solid #eee",marginBottom:4}}>선택 안 함</div>
                     )}
-                    {(store.expenseCategories||DEFAULT_EXP_CATEGORIES).length===0&&<div style={{fontSize:12,color:"#9aa3b5",padding:"4px 2px"}}>카테고리 없음</div>}
-                    {(store.expenseCategories||DEFAULT_EXP_CATEGORIES).map((c)=>(
+                    {catsOf(store,newEnt.type).length===0&&<div style={{fontSize:12,color:"#9aa3b5",padding:"4px 2px"}}>카테고리 없음</div>}
+                    {catsOf(store,newEnt.type).map((c)=>(
                       <div key={c} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"5px 4px",borderRadius:5}}>
                         <span onClick={()=>{setNewEnt({...newEnt,category:c});setCatDropdownOpen(false);}} style={{flex:1,fontSize:12.5,cursor:"pointer",fontWeight:newEnt.category===c?700:400}}>{c}</span>
-                        <button type="button" onClick={(e)=>{e.stopPropagation();delExpCategory(c);}} style={{...S.rBtn,fontSize:10,marginLeft:6}}>✕</button>
+                        <button type="button" onClick={(e)=>{e.stopPropagation();delCategory(c,newEnt.type);}} style={{...S.rBtn,fontSize:10,marginLeft:6}}>✕</button>
                       </div>
                     ))}
                     <div style={{display:"flex",gap:4,marginTop:6,borderTop:"1px solid #eee",paddingTop:6}}>
