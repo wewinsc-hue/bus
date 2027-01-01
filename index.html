@@ -25,13 +25,7 @@
       appId: "1:780809423285:web:5eb2925a6c16a041b631fc"
     });
     window._db = firebase.firestore();
-    // 익명 로그인: Firestore 보안 규칙을 "로그인한 사용자만 허용"으로 잠글 수 있도록 준비해둠
-    // (아직 규칙을 안 바꿨다면 지금과 동일하게 동작하므로 안전합니다)
-    window._authReady = (function(){
-      try{
-        return firebase.auth().signInAnonymously().catch(function(e){ console.log('auth err',e); });
-      }catch(e){ return Promise.resolve(); }
-    })();
+    // 로그인은 아래 AuthGate에서 구글 계정으로 처리 (익명 로그인은 사용하지 않음)
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
@@ -276,7 +270,6 @@ function mergePrimitiveArray(base,mine,theirs){
 // 그게 다시 저장을 유발하는 무한 루프(저장중↔저장됨 반복)가 나고, 그 과정에서 데이터가 유실될 수 있음.
 async function saveToFB(next,baseline,lastWrittenRef){
   if(!window._db) return next;
-  if(window._authReady) await window._authReady;
   let merged=next;
   const ref=window._db.doc(FS_DOC);
   await window._db.runTransaction(async (tx)=>{
@@ -291,16 +284,16 @@ async function saveToFB(next,baseline,lastWrittenRef){
   return merged;
 }
 // 실시간 구독: 다른 기기에서 저장하면 이 함수가 즉시 콜백을 받아, 이 화면도 바로 최신 상태로 갱신됨
-function subscribeFB(onChange){
+function subscribeFB(onChange,onMissing,onError){
   try{
     if(!window._db) return null;
     return window._db.doc(FS_DOC).onSnapshot((doc)=>{
-      if(!doc.exists) return;
-      const raw=doc.data().data;
-      if(!raw) return;
+      const raw=doc.exists?doc.data().data:null;
+      // 오프라인이라 아직 못 받은 것과 서버에 정말 없는 것을 구분
+      if(!raw){ if(!(doc.metadata&&doc.metadata.fromCache)&&onMissing) onMissing(); return; }
       onChange(raw);
-    },(e)=>{ console.log('FB listen err',e); });
-  }catch(e){ console.log('FB subscribe err',e); return null; }
+    },(e)=>{ console.log('FB listen err',e); if(onError) onError(e); });
+  }catch(e){ console.log('FB subscribe err',e); if(onError) onError(e); return null; }
 }
 
 
@@ -563,6 +556,9 @@ function App(){
   const [store,setStore]=useState(null);
   const [tab,setTab]=useState("calendar");
   const [saveState,setSaveState]=useState("idle");
+  const [loadError,setLoadError]=useState("");
+  const [noAccess,setNoAccess]=useState(false);
+  const [logoutAsk,setLogoutAsk]=useState(""); // ""|"ask"|안내문구
   const [sel,setSel]=useState(null);
   const [dAm,setDAm]=useState([]);
   const [dPm,setDPm]=useState([]);
@@ -708,7 +704,10 @@ function App(){
     let raw=null;
     try{ raw=localStorage.getItem(STORAGE_KEY); }catch(e){}
     const localStore=raw?normalStore(JSON.parse(raw)):initial();
-    setStore(localStore);
+    // 이 기기에 저장된 내용이 없으면(새 기기·로그아웃 후) 서버 값을 받을 때까지 기다림.
+    // 기본값을 먼저 띄워 병합하면 단가·오일교환 같은 설정이 기본값으로 서버에 덮어써지기 때문
+    let fresh=!raw;
+    if(!fresh) setStore(localStore);
 
     let baselineRaw=null;
     try{ baselineRaw=localStorage.getItem(BASELINE_KEY); }catch(e){}
@@ -729,7 +728,9 @@ function App(){
       let theirs;
       try{ theirs=normalStore(JSON.parse(raw2)); }catch(e){ return; }
       const mine=storeRef.current||localStore;
-      const merged=mergeValue(baselineRef.current,mine,theirs);
+      const merged=fresh?theirs:mergeValue(baselineRef.current,mine,theirs);
+      fresh=false;
+      setLoadError("");
       try{ localStorage.setItem(STORAGE_KEY,JSON.stringify(merged)); }catch(e){}
       setStore(merged);
       if(deepEqual(merged,theirs)){
@@ -743,6 +744,15 @@ function App(){
         // 사고가 남. 기준점은 저장이 실제로 성공한 뒤 그 결과값으로만 갱신함(commitSave 성공 콜백).
         persist(merged);
       }
+    },()=>{
+      if(fresh){ fresh=false; setStore(localStore); }
+    },(e)=>{
+      if(e&&e.code==="permission-denied"){
+        // 허용되지 않은 계정: 이 기기에 남아 있는 내용도 보여주지 않음
+        loopGuardRef.current=true; // 저장 재시도도 중단
+        setNoAccess(true);
+        setLoadError("이 계정은 사용할 수 없습니다. 허용된 구글 계정으로 로그인해주세요.");
+      }else setLoadError("서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침 해주세요.");
     });
 
     // 3) 화면을 끄거나(백그라운드로 전환) 앱/탭을 닫기 직전엔, 아직 서버로 안 나간 저장이
@@ -1513,7 +1523,17 @@ function App(){
     }));
   };
 
-  if(!store) return <div style={S.loading}>불러오는 중…</div>;
+  // 로그아웃: 서버에 저장이 끝난 상태에서만 하고, 이 기기에 남은 데이터도 지움
+  const doLogout=async()=>{
+    if(pendingStateRef.current!==null||["saving","error","looped"].includes(saveState)||!deepEqual(storeRef.current,baselineRef.current)){
+      setLogoutAsk("아직 서버에 저장되지 않은 내용이 있습니다. '지금 저장'을 누르고 '저장됨'이 뜬 뒤 다시 해주세요.");return;
+    }
+    try{ await firebase.auth().signOut(); }catch(e){ setLogoutAsk("로그아웃하지 못했습니다. 다시 시도해주세요."); return; }
+    try{ localStorage.removeItem(STORAGE_KEY);localStorage.removeItem(BASELINE_KEY); }catch(e){}
+    window.location.reload();
+  };
+
+  if(!store||noAccess) return <div style={{...S.loading,flexDirection:"column",textAlign:"center",padding:20}}>{loadError||"불러오는 중…"}{loadError&&<div style={{marginTop:14}}><button style={{...S.addBtn,fontSize:13}} onClick={()=>firebase.auth().signOut()}>다른 계정으로 로그인</button></div>}</div>;
 
   const todayKey=ymd(today.getFullYear(),today.getMonth()+1,today.getDate());
   const nextMonth25=month===12?ymd(year+1,1,25):ymd(year,month+1,25);
@@ -1528,8 +1548,15 @@ function App(){
         <div style={{display:"flex",alignItems:"center",gap:8}}>
           <span style={{fontSize:12,fontWeight:saveState==="looped"?700:400,color:(saveState==="error"||saveState==="looped")?"#d03030":"#6fae8a"}}>{saveState==="saving"?"저장 중…":saveState==="saved"?"저장됨 ✓":saveState==="error"?"저장 실패 (재시도 중…)":saveState==="looped"?"⚠ 반복 저장 감지 - 새로고침 해주세요":""}</span>
           <button style={{border:"1px solid #3b6e8f",background:"transparent",color:"#3b6e8f",borderRadius:7,padding:"5px 10px",fontSize:12,cursor:"pointer",fontWeight:600}} onClick={saveNow}>지금 저장</button>
+          <button style={{border:"none",background:"transparent",color:"#7a8295",padding:"5px 2px",fontSize:11.5,cursor:"pointer",whiteSpace:"nowrap"}} onClick={()=>setLogoutAsk(logoutAsk?"":"ask")}>로그아웃</button>
         </div>
       </div>
+      {loadError&&<div style={{background:"#fdeeee",border:"1px solid #e0a0a0",color:"#b03030",borderRadius:8,padding:"8px 10px",fontSize:12.5,marginBottom:8}}>⚠ {loadError}</div>}
+      {logoutAsk&&<div data-logout="1" style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:8,background:"#fffaf0",border:"1px solid #d97706",borderRadius:8,padding:"8px 10px",fontSize:12.5,color:"#1a2535",marginBottom:8}}>
+        <span style={{flex:1,minWidth:180}}>{logoutAsk==="ask"?"이 기기에서 로그아웃할까요? 서버에 저장된 데이터는 그대로 남습니다.":logoutAsk}</span>
+        <button style={{...S.addBtn,height:30,fontSize:12}} onClick={()=>setLogoutAsk("")}>닫기</button>
+        {logoutAsk==="ask"&&<button style={{...S.addBtn,height:30,fontSize:12,background:"#3b6e8f",color:"#fff"}} onClick={doLogout}>로그아웃 확인</button>}
+      </div>}
 
       <div style={S.tabRow}>
         {displayTabs.map((t)=>tabEditMode?(
@@ -2488,7 +2515,49 @@ const S={
   saveBtn:{flex:2,border:"none",background:"#3b6e8f",color:"#fff",borderRadius:8,padding:"10px 0",fontSize:13,fontWeight:600,cursor:"pointer"},
 };
 
-    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+// ---- 로그인 ----
+// 구글 계정으로 로그인해야 App(달력·매출 화면)을 띄움. 어떤 계정이 데이터를 볼 수 있는지는 Firestore 보안 규칙이 정하고,
+// 허용되지 않은 계정이면 App이 permission-denied를 받아 화면을 숨김.
+function AuthGate(){
+  const [state,setState]=useState("loading"); // loading | out | 로그인한 계정 uid
+  const [msg,setMsg]=useState("");
+  const [busy,setBusy]=useState(false);
+  const inApp=/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV/i.test(window.navigator.userAgent||"");
+  useEffect(()=>{
+    let unsub=null;
+    try{
+      unsub=firebase.auth().onAuthStateChanged((u)=>{ setState(u&&!u.isAnonymous?u.uid:"out"); });
+    }catch(e){ console.log('auth err',e);setMsg("로그인 기능을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침 해주세요.");setState("out"); }
+    return ()=>{if(unsub) unsub();};
+  },[]);
+  const login=()=>{
+    setBusy(true);setMsg("");
+    const provider=new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({prompt:"select_account"});
+    firebase.auth().signInWithPopup(provider).catch((e)=>{
+      console.log('login err',e);
+      const c=e&&e.code;
+      setMsg(c==="auth/popup-closed-by-user"||c==="auth/cancelled-popup-request"?"로그인이 취소되었습니다.":
+        c==="auth/popup-blocked"?"로그인 창이 차단되었습니다. 브라우저에서 팝업을 허용한 뒤 다시 눌러주세요.":
+        c==="auth/network-request-failed"?"인터넷 연결을 확인해주세요.":`로그인하지 못했습니다. (${c||"오류"})`);
+    }).finally(()=>setBusy(false));
+  };
+  if(state==="loading") return <div style={S.loading}>불러오는 중…</div>;
+  if(state!=="out") return <App key={state}/>;
+  return (
+    <div data-login="1" style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#f0f3f8",padding:20,boxSizing:"border-box"}}>
+      <div style={{width:"100%",maxWidth:340,background:"#fff",border:"1px solid #c8d0e0",borderRadius:14,padding:"30px 24px",textAlign:"center",boxSizing:"border-box"}}>
+        <div style={{fontSize:20,fontWeight:700,color:"#1a2535",marginBottom:8}}>버스 운행 일정표</div>
+        <div style={{fontSize:13,color:"#5e6678",lineHeight:1.6,marginBottom:20}}>구글 계정으로 로그인해주세요.<br/>한 번 로그인하면 계속 유지됩니다.</div>
+        <button type="button" disabled={busy} onClick={login} style={{width:"100%",border:"none",background:"#3b6e8f",color:"#fff",borderRadius:9,padding:"13px 0",fontSize:15,fontWeight:600,cursor:"pointer",opacity:busy?.6:1}}>{busy?"로그인 중…":"구글로 로그인"}</button>
+        {inApp&&<div style={{fontSize:12,color:"#d97706",lineHeight:1.6,marginTop:14}}>카카오톡·네이버 앱 안에서는 구글 로그인이 막힐 수 있습니다. 크롬이나 삼성 인터넷으로 열어주세요.</div>}
+        {msg&&<div style={{fontSize:12.5,color:"#c0392b",lineHeight:1.6,marginTop:14}}>{msg}</div>}
+      </div>
+    </div>
+  );
+}
+
+    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(AuthGate));
   </script>
   <script>
     if('serviceWorker' in navigator){navigator.serviceWorker.register(URL.createObjectURL(new Blob(["const CACHE='bus-v6';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});self.addEventListener('fetch',e=>{e.respondWith(fetch(e.request,{cache:'no-store'}).then(r=>{const c=r.clone();caches.open(CACHE).then(cache=>cache.put(e.request,c));return r;}).catch(()=>caches.match(e.request).then(h=>h||new Response('offline'))));});"],{type:'application/javascript'}))).catch(()=>{});}
