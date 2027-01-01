@@ -245,11 +245,17 @@ function mergeValue(base,mine,theirs,key){
   }
   return mergeAsScalar(base,mine,theirs);
 }
+// 병합 결과의 순서: 이 기기에서만 순서를 바꿨으면 이 기기 순서, 그 외에는 서버 순서를 따름.
+// 두 기기가 서로 자기 순서를 고집하면 내용이 같아도 번갈아 저장하는 무한 반복이 생기기 때문.
+function pickOrder(base,mine,theirs){
+  const moved=(a)=>{const A=new Set(a),B=new Set(base);return !deepEqual(a.filter((x)=>B.has(x)),base.filter((x)=>A.has(x)));};
+  return moved(mine)&&!moved(theirs)?[...mine,...theirs]:[...theirs,...mine];
+}
 function mergeIdArray(base,mine,theirs){
   const baseMap=toIdMap(base),mineMap=toIdMap(mine),theirsMap=toIdMap(theirs);
   const order=[],seen=new Set();
-  mine.forEach((x)=>{if(x&&x.id!=null&&!seen.has(x.id)){seen.add(x.id);order.push(x.id);}});
-  theirs.forEach((x)=>{if(x&&x.id!=null&&!seen.has(x.id)){seen.add(x.id);order.push(x.id);}});
+  const ids=(a)=>a.filter((x)=>x&&x.id!=null).map((x)=>x.id);
+  pickOrder(ids(base),ids(mine),ids(theirs)).forEach((id)=>{if(!seen.has(id)){seen.add(id);order.push(id);}});
   const out=[];
   order.forEach((id)=>{
     const inBase=id in baseMap,inMine=id in mineMap,inTheirs=id in theirsMap;
@@ -266,7 +272,7 @@ function mergePrimitiveArray(base,mine,theirs){
   const removedByMine=new Set(base.filter((x)=>!mine.includes(x)));
   const removedByTheirs=new Set(base.filter((x)=>!theirs.includes(x)));
   const union=[],seen=new Set();
-  [...base,...mine,...theirs].forEach((x)=>{if(!seen.has(x)){seen.add(x);union.push(x);}});
+  pickOrder(base,mine,theirs).forEach((x)=>{if(!seen.has(x)){seen.add(x);union.push(x);}});
   return union.filter((x)=>!removedByMine.has(x)&&!removedByTheirs.has(x));
 }
 
