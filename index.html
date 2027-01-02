@@ -660,11 +660,14 @@ function App(){
   // 막기 위해 자동 동기화를 즉시 멈추고 화면에 경고를 띄움 (새로고침하면 다시 정상 동작)
   const saveTimestampsRef=useRef([]);
   const loopGuardRef=useRef(false);
+  const autoSaveRef=useRef(false); // 대기 중인 저장이 사용자 입력이 아니라 '서버 값 수신'으로 생긴 것인지
   const commitSave=useCallback((next)=>{
     if(loopGuardRef.current) return;
     const now=Date.now();
     const ts=saveTimestampsRef.current.filter((t)=>now-t<20000);
-    ts.push(now);
+    // 사용자가 직접 고친 저장은 세지 않음(빠르게 여러 칸을 고쳐도 경고가 뜨지 않게). 자동으로 생긴 저장만 셈
+    if(autoSaveRef.current) ts.push(now);
+    autoSaveRef.current=false;
     saveTimestampsRef.current=ts;
     if(ts.length>6){
       loopGuardRef.current=true;
@@ -755,7 +758,7 @@ function App(){
         // 올려보내되, 기준점은 아직 옮기지 않음. 여기서 미리 기준점을 옮겨버리면 실제 저장이 실행될
         // 때 "next"와 "기준점"이 같아져서 차이가 없다고 착각하고 서버의 예전 값으로 되돌려써버리는
         // 사고가 남. 기준점은 저장이 실제로 성공한 뒤 그 결과값으로만 갱신함(commitSave 성공 콜백).
-        persist(merged);
+        persist(merged,true);
       }
     },()=>{
       if(fresh){ fresh=false; setStore(localStore); }
@@ -786,12 +789,13 @@ function App(){
     };
   },[]);
 
-  const persist=useCallback((next)=>{
+  const persist=useCallback((next,auto)=>{
     try{localStorage.setItem(STORAGE_KEY,JSON.stringify(next));}catch(e){}
     // 반복 저장 감지로 멈춘 상태면, 로컬 저장은 그대로 하되 화면 표시가 "저장 중…"에
     // 멈춰있지 않도록 경고 상태를 유지함 (새로고침하면 다시 정상 동작)
     if(loopGuardRef.current){ setSaveState("looped"); return; }
     setSaveState("saving");
+    autoSaveRef.current=auto===true&&(pendingStateRef.current===null||autoSaveRef.current);
     pendingStateRef.current=next;
     if(persistTimerRef.current) clearTimeout(persistTimerRef.current);
     persistTimerRef.current=setTimeout(flushToFB,600);
